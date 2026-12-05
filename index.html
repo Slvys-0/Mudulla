@@ -52,6 +52,7 @@
         const LONG_HOLD_MS = 130;
         const SHORT_HOLD_MS = 38;
         const MOVE_SETTLE_MS = 50;
+        const ART_REFERENCE = { width: 4000, height: 2700, anchorX: 2000, anchorFromBottom: 700 };
         const angleImage = document.querySelector("#angle");
         const tImage = document.querySelector("#t-animation");
         const frames = Array.from({ length: FRAME_COUNT }, (_, index) =>
@@ -75,9 +76,13 @@
         }
 
         function pointerVector(event) {
+          const imageRect = angleImage.getBoundingClientRect();
+          const anchorX = imageRect.left + imageRect.width * (ART_REFERENCE.anchorX / ART_REFERENCE.width);
+          const anchorY = imageRect.top + imageRect.height *
+            ((ART_REFERENCE.height - ART_REFERENCE.anchorFromBottom) / ART_REFERENCE.height);
           return {
-            dx: event.clientX - window.innerWidth / 2,
-            dy: event.clientY - window.innerHeight * 0.75,
+            dx: event.clientX - anchorX,
+            dy: event.clientY - anchorY,
           };
         }
 
