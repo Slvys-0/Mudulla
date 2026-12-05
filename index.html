@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#000000" />
+    <title>White Room</title>
+    <style>
+      :root { color-scheme: light; background: #000; }
+      * { box-sizing: border-box; }
+      html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+      body {
+        background: rgb(var(--room-light, 0), var(--room-light, 0), var(--room-light, 0));
+        transition: background-color 90ms linear;
+        touch-action: none;
+      }
+      .stage {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+      }
+      .art {
+        position: absolute;
+        width: min(100vw, 177.7778vh);
+        height: min(100vh, 56.25vw);
+        object-fit: fill;
+        user-select: none;
+        -webkit-user-drag: none;
+        pointer-events: none;
+      }
+      #room { z-index: 1; }
+      #fixed { z-index: 2; }
+      #angle { z-index: 3; }
+      #t-animation { z-index: 4; }
+      @media (prefers-reduced-motion: reduce) {
+        body { transition-duration: 0ms; }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="stage" aria-label="White Room 互动场景">
+      <img class="art" id="room" src="Room.png" alt="" />
+      <img class="art" id="fixed" src="B.png" alt="" />
+      <img class="art" id="angle" src="H-00.png" alt="" />
+      <img class="art" id="t-animation" src="T-00.png" alt="" />
+    </main>
+    <script>
+      (() => {
+        const FRAME_COUNT = 24;
+        const LONG_HOLD_MS = 130;
+        const SHORT_HOLD_MS = 38;
+        const MOVE_SETTLE_MS = 50;
+        const angleImage = document.querySelector("#angle");
+        const tImage = document.querySelector("#t-animation");
+        const frames = Array.from({ length: FRAME_COUNT }, (_, index) =>
+          `H-${String(index).padStart(2, "0")}.png`
+        );
+        const tFrames = Array.from({ length: 12 }, (_, index) =>
+          `T-${String(index).padStart(2, "0")}.png`
+        );
+        const T_FRAME_INTERVAL_MS = 1000 / 6;
+        const T_MIN_GAP_MS = 10_000;
+        const T_MAX_GAP_MS = 20_000;
+
+        let currentFrame = 0;
+        let movementTimer = 0;
+        let playbackToken = 0;
+
+        // Preload the angle sequence so frame changes do not wait on disk/network reads.
+        for (const source of new Set([...frames, ...tFrames])) {
+          const image = new Image();
+          image.src = source;
+        }
+
+        function pointerVector(event) {
+          return {
+            dx: event.clientX - window.innerWidth / 2,
+            dy: event.clientY - window.innerHeight * 0.75,
+          };
+        }
+
+        function frameFromPointer(event) {
+          const { dx, dy } = pointerVector(event);
+          if (dx === 0 && dy === 0) return currentFrame;
+          // atan2 uses screen coordinates: top=H-00, right=H-06, bottom=H-12.
+          const clockwise = (Math.atan2(dx, -dy) + Math.PI * 2) % (Math.PI * 2);
+          return Math.round(clockwise / (Math.PI * 2) * FRAME_COUNT) % FRAME_COUNT;
+        }
+
+        function updateBackground(event) {
+          const { dx, dy } = pointerVector(event);
+          if (dx === 0 && dy === 0) return;
+          const clockwise = (Math.atan2(dx, -dy) + Math.PI * 2) % (Math.PI * 2);
+          const framePosition = clockwise / (Math.PI * 2) * FRAME_COUNT;
+          // Linear ramps meet at black (H-00) and white (H-12), with gray at the sides.
+          const distanceFromBlack = Math.min(framePosition, FRAME_COUNT - framePosition);
+          const gray = Math.round(distanceFromBlack / 12 * 255);
+          document.body.style.setProperty("--room-light", gray);
+        }
+
+        function shortestStep(from, to) {
+          let difference = (to - from + FRAME_COUNT) % FRAME_COUNT;
+          if (difference > FRAME_COUNT / 2) difference -= FRAME_COUNT;
+          return difference; // An exact half-turn proceeds clockwise.
+        }
+
+        function playTo(target) {
+          const token = ++playbackToken;
+          const difference = shortestStep(currentFrame, target);
+          const stepCount = Math.abs(difference);
+          if (!stepCount) return;
+
+          const direction = Math.sign(difference);
+          let completed = 0;
+          const advance = () => {
+            if (token !== playbackToken) return;
+            currentFrame = (currentFrame + direction + FRAME_COUNT) % FRAME_COUNT;
+            angleImage.src = frames[currentFrame];
+            completed += 1;
+
+            if (completed < stepCount) {
+              // Long → short → long frame holds: the middle of the turn moves fastest.
+              const progress = completed / (stepCount - 1 || 1);
+              const hold = SHORT_HOLD_MS + (LONG_HOLD_MS - SHORT_HOLD_MS) * Math.abs(2 * progress - 1);
+              window.setTimeout(advance, hold);
+            }
+          };
+
+          // Begin promptly; subsequent frames follow the long-short-long timing curve.
+          window.setTimeout(advance, LONG_HOLD_MS);
+        }
+
+        function scheduleTAnimation() {
+          const gap = T_MIN_GAP_MS + Math.random() * (T_MAX_GAP_MS - T_MIN_GAP_MS);
+          window.setTimeout(playTAnimation, gap);
+        }
+
+        function playTAnimation() {
+          let frame = 0;
+
+          const advanceTFrame = () => {
+            tImage.src = tFrames[frame];
+            frame += 1;
+
+            if (frame < tFrames.length) {
+              window.setTimeout(advanceTFrame, T_FRAME_INTERVAL_MS);
+            } else {
+              window.setTimeout(() => {
+                tImage.src = tFrames[0];
+                scheduleTAnimation();
+              }, T_FRAME_INTERVAL_MS);
+            }
+          };
+
+          advanceTFrame();
+        }
+
+        window.addEventListener("pointermove", (event) => {
+          updateBackground(event);
+          const target = frameFromPointer(event);
+          window.clearTimeout(movementTimer);
+          movementTimer = window.setTimeout(() => playTo(target), MOVE_SETTLE_MS);
+        }, { passive: true });
+
+        // Keep the first view aligned with the specified H-00 / black starting point.
+        document.body.style.setProperty("--room-light", 0);
+        scheduleTAnimation();
+      })();
+    </script>
+  </body>
+</html>
